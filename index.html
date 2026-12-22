@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR" translate="no">
+<head>
+<meta charset="UTF-8"><meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#B91C1C">
+<title>StockFlow Pro</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png">
+<link rel="stylesheet" href="base.css?v=1">
+<style>
+header{padding-left:14px;padding-right:14px;gap:10px;position:sticky;top:0;z-index:3}.marca svg{height:15px}header .eng{height:10px}
+main{padding:14px;max-width:560px;width:100%;margin:0 auto;display:grid;gap:12px}
+.quem{color:var(--medio);font-size:13px;margin:0}.quem b{color:var(--texto)}
+.grande{display:block;width:100%;border-radius:16px;padding:20px 16px;font-size:19px;font-weight:800;color:#fff;background:var(--primaria);text-align:left}.grande small{display:block;font-weight:400;font-size:13px;opacity:.92;margin-top:4px}.grande.esc{background:var(--texto)}.grande:disabled{opacity:.45;cursor:default}
+.box h2{margin:0 0 2px;font-size:18px;color:var(--primaria)}.box p.d{color:var(--medio);font-size:13px;margin:0 0 6px}
+label{margin-top:12px}label>input,label>select{font-size:16px!important;padding:12px}
+.q{display:flex;gap:10px;margin-top:5px}.q input{text-align:center;font-size:24px!important;font-weight:800}.q button{width:56px;flex:none;border-radius:12px;border:1px solid var(--borda);background:#fff;font-size:26px;font-weight:800}
+.btnf{display:block;width:100%;background:var(--primaria);color:#fff;border-radius:999px;padding:15px;font-weight:800;font-size:16px;margin-top:16px}
+.it{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--linha);font-size:14px}.it:last-child{border-bottom:0}
+.it input{width:76px;flex:none;text-align:center;font-size:18px!important;font-weight:700;padding:8px}.it small{display:block;color:var(--medio)}
+.voltar{color:var(--medio);font-weight:700;padding:4px 0;justify-self:start}.desf{color:var(--alerta);font-weight:700;text-decoration:underline}
+.busca{margin-top:12px}.res{max-height:42vh;overflow:auto;border:1px solid var(--linha);border-radius:12px;margin-top:6px;background:#fff}.res button{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:11px 12px;border-bottom:1px solid var(--linha)}.res button:last-child{border-bottom:0}
+.escolhido{display:flex;justify-content:space-between;align-items:center;gap:8px;border:2px solid var(--primaria);border-radius:12px;padding:11px 12px;margin-top:5px;background:#fff;font-weight:700}
+</style>
+</head>
+<body><div id="app"><div class="centro">Carregando...</div></div>
+<script type="module">
+import * as C from './comum.js?v=1';
+const { $, h, aviso, toast, br, dataDe, hora, isoLocal, qtd, chave, EQUIPES, equipe, rotEq, LOCAIS, idSaldo, total, situacao, gravarMov, desfazerMov, msgErro, marca, engemont, rodape, comecar, sair } = C;
+let EU = null, saldos = [], contagens = [], minhas = [], tela = 'inicio', escolha = null, aviso30 = null;
+const extras = new Set(); let digitado = {};
+const col = n => C.F.collection(C.db, n), ref = (n, id) => C.F.doc(C.db, n, id), ler = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+const doVeiculo = () => saldos.filter(s => (Number(s.veiculo) || 0) > 0).sort((a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR'));
+// Envia sem esperar: sem sinal, fica guardado no celular e sobe sozinho quando a internet voltar.
+const enviar = b => { b.commit().catch(e => aviso('Não foi possível enviar', msgErro(e) + '\n\nConfira o saldo e tente de novo.')); if (!navigator.onLine) toast('Sem sinal: guardado no celular. Vai ser enviado quando a internet voltar.'); };
+const pode30 = m => !m.desfeito && Date.now() - new Date(m.criado_em) < 30 * 6e4;
+
+function desenhar() {
+  const m = $('#tela'); if (!m) return;
+  if (EU.papel === 'coord') return m.replaceChildren(...consulta().filter(Boolean));
+  m.replaceChildren(...({ inicio, saida, contagem }[tela] || inicio)().filter(Boolean));
+}
+function inicio() {
+  const c = contagens.find(x => x.status === 'aberta'), hojeL = minhas.filter(x => x.data === isoLocal()).sort((a, b) => (b.criado_em || '').localeCompare(a.criado_em || ''));
+  return [h('p', { class: 'quem' }, h('b', {}, EU.nome), ` · ${rotEq(EU.equipe)}`),
+    h('button', { class: 'grande', type: 'button', onclick: () => { escolha = null; tela = 'saida'; desenhar(); } }, 'Saída de material', h('small', {}, 'Registrar o que usou na O.S')),
+    h('button', { class: 'grande esc', type: 'button', disabled: !c, onclick: () => { tela = 'contagem'; desenhar(); } }, 'Contagem', h('small', {}, c ? `Aberta: contar o ${LOCAIS[c.local].toLowerCase()}` : 'Nenhuma contagem aberta pela coordenação')),
+    hojeL.length ? h('section', { class: 'box' }, h('b', {}, 'Minhas saídas de hoje'), hojeL.map(x => h('div', { class: 'it', style: x.desfeito ? 'opacity:.5' : '' }, h('span', {}, `${qtd(x.qtd)} × ${x.codigo} · ${x.descricao}`, h('small', {}, `O.S ${x.ordem || '-'} · ${hora(x.criado_em)}${x.desfeito ? ' · desfeita' : ''}`)),
+      pode30(x) ? h('button', { class: 'desf', type: 'button', onclick: () => desfazer(x) }, 'Desfazer') : null))) : null,
+    h('section', { class: 'box' }, h('b', {}, 'Saldo do veículo'), doVeiculo().length ? doVeiculo().map(s => h('div', { class: 'it' }, h('span', {}, `${s.codigo} · ${s.descricao}`), h('b', {}, qtd(s.veiculo)))) : h('p', { class: 'd', style: 'margin:8px 0 0;color:var(--medio)' }, 'Nenhum material no veículo.'))];
+}
+async function desfazer(m) {
+  if (!pode30(m)) return aviso('Prazo encerrado', 'Só dá para desfazer nos primeiros 30 minutos. Peça para a coordenação corrigir.');
+  if (!await aviso('Desfazer saída', `${qtd(m.qtd)} × ${m.codigo} · ${m.descricao}\nO.S ${m.ordem || '-'}\n\nO material volta para o saldo do veículo.`, [['Desfazer', true], ['Cancelar', false]])) return;
+  const b = C.F.writeBatch(C.db); desfazerMov(b, m, EU, true); enviar(b); toast('Saída desfeita.');
+}
+function saida() {
+  const lista = doVeiculo(), res = h('div', { class: 'res' }), busca = h('input', { type: 'search', placeholder: 'Digite o código ou o nome', 'aria-label': 'Procurar material', autocomplete: 'off' });
+  const q = h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', value: '1', 'aria-label': 'Quantidade' }), os = h('input', { inputMode: 'numeric', required: true, placeholder: 'Ex.: 6332161', 'aria-label': 'O.S ou requisição' }), end = h('input', { placeholder: 'Opcional', 'aria-label': 'Endereço de aplicação' });
+  const mostrar = () => { const t = chave(busca.value); res.replaceChildren(...lista.filter(s => !t || chave(s.codigo + ' ' + s.descricao).includes(t)).slice(0, 60).map(s => h('button', { type: 'button', onclick: () => { escolha = s; desenhar(); } }, h('span', {}, `${s.codigo} · ${s.descricao}`), h('b', {}, qtd(s.veiculo))))); if (!res.children.length) res.append(h('p', { class: 'd', style: 'padding:10px;margin:0;color:var(--medio)' }, lista.length ? 'Nada encontrado.' : 'Nenhum material no veículo.')); };
+  busca.addEventListener('input', mostrar); mostrar();
+  const s = escolha && saldos.find(x => x.id === escolha.id), disp = Number(s?.veiculo) || 0;
+  const mais = d => { q.value = String(Math.max(0, (Number(q.value) || 0) + d)); };
+  const btn = h('button', { class: 'btnf', type: 'button', onclick: () => {
+    const n = Number(q.value);
+    if (!s) return aviso('Falta o material', 'Escolha o material.');
+    if (!(n > 0)) return aviso('Confira a quantidade', 'A quantidade precisa ser maior que zero.');
+    if (n > disp + 1e-9) return aviso('Saldo insuficiente', `No veículo tem ${qtd(disp)}. Não dá para tirar ${qtd(n)}.\n\nSe o material está no veículo, avise a coordenação para corrigir o saldo.`);
+    if (!os.value.trim()) return aviso('Falta a O.S', 'Digite o número da O.S ou da requisição.');
+    const b = C.F.writeBatch(C.db);
+    gravarMov(b, { tipo: 'saida', equipe: EU.equipe, local: 'veiculo', codigo: s.codigo, descricao: s.descricao, qtd: n, ordem: os.value.trim(), endereco: end.value.trim() }, EU, true);
+    enviar(b); escolha = null; tela = 'inicio'; desenhar(); toast(`Saída registrada: ${qtd(n)} × ${s.descricao}`);
+  } }, 'Registrar saída');
+  return [h('button', { class: 'voltar', type: 'button', onclick: () => { tela = 'inicio'; desenhar(); } }, '← Voltar'),
+    h('section', { class: 'box' }, h('h2', {}, 'Saída de material'), h('p', { class: 'd' }, `Veículo · ${equipe(EU.equipe).nome}`),
+      s ? h('div', {}, h('label', {}, 'Material'), h('div', { class: 'escolhido' }, h('span', {}, `${s.codigo} · ${s.descricao}`), h('button', { class: 'desf', type: 'button', onclick: () => { escolha = null; desenhar(); } }, 'Trocar')), h('div', { class: 'saldo' }, h('span', {}, 'No veículo'), h('b', {}, qtd(disp))))
+        : h('label', { class: 'busca' }, 'Material', busca, res),
+      s && h('div', {}, h('label', {}, 'Quantidade'), h('div', { class: 'q' }, h('button', { type: 'button', 'aria-label': 'Menos', onclick: () => mais(-1) }, '−'), q, h('button', { type: 'button', 'aria-label': 'Mais', onclick: () => mais(1) }, '+')),
+        h('label', {}, 'O.S ou requisição', os), h('label', {}, 'Endereço de aplicação', end), btn, h('p', { class: 'd', style: 'text-align:center;margin:10px 0 0' }, 'A data e o horário entram sozinhos.')))];
+}
+function contagem() {
+  const c = contagens.find(x => x.status === 'aberta');
+  if (!c) { tela = 'inicio'; return inicio(); }
+  const ins = {};
+  const lista = { ...(c.itens || {}) }; for (const k of extras) if (!lista[k]) { const s = saldos.find(x => x.codigo === k); lista[k] = { descricao: s?.descricao || '', sistema: 0 }; }
+  const itens = Object.entries(lista).sort((a, b) => String(a[1].descricao).localeCompare(String(b[1].descricao), 'pt-BR')).map(([cod, it]) => {
+    const i = h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', placeholder: '?', value: c.contado?.[cod] ?? '', 'aria-label': 'Quantidade contada de ' + cod }); ins[cod] = i;
+    return h('div', { class: 'it' }, h('span', {}, `${cod} · ${it.descricao}`, !c.cega && h('small', {}, `sistema: ${qtd(it.sistema)}`)), i);
+  });
+  // Material que está no local mas não veio na lista: procura entre os materiais da equipe.
+  const bu = h('input', { type: 'search', placeholder: 'Tem outro material? Procure aqui', 'aria-label': 'Incluir outro material', autocomplete: 'off' }), res = h('div', { class: 'res', hidden: true });
+  bu.addEventListener('input', () => { const t = chave(bu.value); res.hidden = !t; res.replaceChildren(...saldos.filter(s => !lista[s.codigo] && chave(s.codigo + ' ' + s.descricao).includes(t)).slice(0, 30).map(s => h('button', { type: 'button', onclick: () => { guardarDigitado(); extras.add(s.codigo); desenhar(); } }, h('span', {}, `${s.codigo} · ${s.descricao}`)))); });
+  const guardarDigitado = () => { for (const [k, i] of Object.entries(ins)) if (i.value !== '') digitado[k] = i.value; };
+  for (const [k, i] of Object.entries(ins)) if (digitado[k] !== undefined && i.value === '') i.value = digitado[k];
+  const btn = h('button', { class: 'btnf', type: 'button', onclick: async () => {
+    const vazios = Object.values(ins).filter(i => i.value === '').length;
+    if (vazios && !await aviso('Faltam itens', `${vazios} ${vazios === 1 ? 'material ficou' : 'materiais ficaram'} sem contagem. Deixe 0 se não tem nenhum.\n\nEnviar mesmo assim?`, [['Voltar e completar', false], ['Enviar assim', true]])) return;
+    const contado = Object.fromEntries(Object.entries(ins).filter(([, i]) => i.value !== '').map(([k, i]) => [k, Number(i.value)]));
+    const b = C.F.writeBatch(C.db); b.update(ref('sf_contagens', c.id), { contado, status: 'enviada', enviada_em: new Date().toISOString(), enviada_por: EU.nome }); enviar(b);
+    extras.clear(); digitado = {}; tela = 'inicio'; desenhar(); toast('Contagem enviada para a coordenação.');
+  } }, 'Enviar contagem');
+  return [h('button', { class: 'voltar', type: 'button', onclick: () => { tela = 'inicio'; desenhar(); } }, '← Voltar'),
+    h('section', { class: 'box' }, h('h2', {}, `Contagem do ${LOCAIS[c.local].toLowerCase()}`), h('p', { class: 'd' }, 'Digite quanto tem de cada material. Se não tiver nenhum, digite 0.'), itens.length ? itens : h('p', { class: 'd' }, 'A lista está vazia. Procure abaixo os materiais que encontrar.'), h('label', { class: 'busca' }, 'Incluir material', bu, res), btn, h('p', { class: 'd', style: 'text-align:center;margin:10px 0 0' }, 'A coordenação confere e aprova o ajuste.'))];
+}
+// Coordenação no celular: consulta de saldo por equipe.
+let eqC = '', buscaC = '';
+function consulta() {
+  const se = h('select', { 'aria-label': 'Equipe', onchange: e => { eqC = e.target.value; ouvir(); } }, [['', 'Escolha a equipe'], ...EQUIPES.map(e => [e.id, rotEq(e.id)])].map(([v, r]) => h('option', { value: v, selected: v === eqC }, r)));
+  const bu = h('input', { type: 'search', value: buscaC, placeholder: 'Procurar material', 'aria-label': 'Procurar material' }), lista = h('div', {});
+  const mostrar = () => { const t = chave(buscaC); const l = saldos.filter(s => total(s) !== 0 && (!t || chave(s.codigo + ' ' + s.descricao).includes(t))).sort((a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR'));
+    lista.replaceChildren(...(l.length ? l.map(s => { const st = situacao(s); return h('div', { class: 'it' }, h('span', {}, `${s.codigo} · ${s.descricao}`, h('small', {}, `Estoque ${qtd(s.estoque)} · Veículo ${qtd(s.veiculo)}${s.minimo ? ' · mín. ' + qtd(s.minimo) : ''}`)), h('span', { class: 'tag ' + st.tipo }, qtd(total(s)))); }) : [h('p', { style: 'color:var(--medio)' }, eqC ? 'Nenhum material com saldo.' : 'Escolha a equipe.')])); };
+  bu.addEventListener('input', () => { buscaC = bu.value; mostrar(); }); mostrar();
+  return [h('p', { class: 'quem' }, h('b', {}, EU.nome), ' · Coordenação'), h('section', { class: 'box' }, h('h2', {}, 'Saldo por equipe'), h('label', {}, 'Equipe', se), h('label', {}, 'Material', bu), h('div', { style: 'margin-top:8px' }, lista)),
+    h('a', { class: 'btn2', href: 'pc.html', style: 'text-align:center;text-decoration:none' }, 'Abrir a tela do computador')];
+}
+let parar = [];
+function ouvir() {
+  parar.forEach(f => f()); parar = []; saldos = []; contagens = []; minhas = [];
+  const eq = EU.papel === 'coord' ? eqC : EU.equipe; if (!eq) return desenhar();
+  const falha = e => aviso('Não foi possível carregar', msgErro(e));
+  parar.push(C.F.onSnapshot(C.F.query(col('sf_saldos'), C.F.where('equipe', '==', eq)), s => { saldos = ler(s); if (tela === 'inicio' || EU.papel === 'coord') desenhar(); }, falha));
+  if (EU.papel !== 'coord') {
+    parar.push(C.F.onSnapshot(C.F.query(col('sf_contagens'), C.F.where('equipe', '==', eq), C.F.where('status', '==', 'aberta')), s => { contagens = ler(s); if (tela !== 'contagem') desenhar(); }, falha));
+    parar.push(C.F.onSnapshot(C.F.query(col('sf_movs'), C.F.where('equipe', '==', eq), C.F.where('por_uid', '==', EU.id), C.F.where('data', '==', isoLocal())), s => { minhas = ler(s); if (tela === 'inicio') desenhar(); }, falha));
+  }
+  desenhar();
+}
+comecar({ aoEntrar(eu) {
+  EU = eu; tela = 'inicio';
+  $('#app').replaceChildren(h('header', {}, marca(), engemont(), h('button', { class: 'btn2', type: 'button', onclick: sair }, 'Sair')), h('div', { id: 'semnet', hidden: navigator.onLine }, 'Sem sinal: as saídas ficam guardadas e sobem quando a internet voltar.'), h('main', { id: 'tela' }), rodape());
+  ouvir();
+  // Atualiza o botão "Desfazer", que some depois de 30 minutos.
+  aviso30 = setInterval(() => { if (tela === 'inicio') desenhar(); }, 60000);
+  return () => { parar.forEach(f => f()); parar = []; clearInterval(aviso30); };
+} });
+</script>
+</body></html>

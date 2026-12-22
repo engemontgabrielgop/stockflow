@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="pt-BR" translate="no">
+<head>
+<meta charset="UTF-8"><meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StockFlow Pro - Computador</title>
+<link rel="icon" href="icone-192.png"><link rel="stylesheet" href="base.css?v=1">
+<style>
+@media(min-width:1001px){html,body{height:100%}body{overflow:hidden}#app{display:flex;flex-direction:column;height:100vh}main{flex:1;min-height:0;display:flex;flex-direction:column}.tabela{flex:1;min-height:0}footer{padding:4px 20px 6px}}
+header{padding:8px 16px;gap:6px;flex-wrap:wrap}header .btn,header .btn2{padding:6px 9px;font-size:13px;border-radius:10px}header .eng{height:11px;margin:0 auto 0 10px}.marca svg{height:16px}header .marca{flex:none}
+main{padding:10px 20px 0;gap:10px;display:flex;flex-direction:column}
+.cards{grid-template-columns:repeat(5,1fr);gap:10px}.cards button{display:flex;align-items:center;justify-content:center;gap:8px;padding:5px 10px;border-radius:10px;border-top-width:3px;cursor:default}.cards span{font-size:12px}.cards strong{font-size:16px}
+.cards .est{border-top-color:#2563EB}.cards .vei{border-top-color:#F59E0B}.cards .sai{border-top-color:var(--ok)}
+.filtros{display:grid;grid-template-columns:1.4fr 1fr 2fr 1fr auto auto;gap:8px;align-items:end;padding:10px 14px}.filtros input,.filtros select{padding:7px 9px}
+.tabela{overflow:auto;background:var(--branco);border:1px solid var(--linha);border-radius:16px}
+table{border-collapse:collapse;width:100%;font-size:13px}th{background:var(--campo);border-bottom:1px solid var(--borda);text-align:left;padding:10px 9px;font-size:11.5px;color:var(--medio);white-space:nowrap;position:sticky;top:0;z-index:1;box-shadow:0 1px 0 var(--borda)}th.num{text-align:right}
+td{padding:7px 9px;border-bottom:1px solid var(--linha)}tr.min{background:var(--clara)}tbody tr:hover{background:var(--campo)}
+td button.lk{font-weight:700;color:var(--primaria);text-decoration:underline;padding:0}td input.mi{width:70px;padding:4px 6px;text-align:right;display:inline-block}
+.dica{color:var(--medio);margin:0 0 12px;line-height:1.45}dialog h2{margin:16px 0 8px;font-size:15px;color:var(--primaria)}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.g3{grid-template-columns:1fr 1fr 1fr}.g .cheia{grid-column:1/-1}
+dialog.xl{width:min(1100px,calc(100vw - 32px))}.rolar{max-height:52vh;overflow:auto;border:1px solid var(--linha);border-radius:12px}
+.it small{display:block;color:var(--medio);font-size:12px;margin-top:3px}.dif-pos{color:var(--ok);font-weight:700}.dif-neg{color:var(--alerta);font-weight:700}
+@media(max-width:1000px){.filtros{grid-template-columns:1fr 1fr}.cards{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body><div id="app"><div class="centro">Carregando...</div></div>
+<datalist id="mats"></datalist>
+<script type="module">
+import * as C from './comum.js?v=1';
+const { $, h, aviso, toast, br, dataDe, isoLocal, hora, qtd, semAcento, chave, EQUIPES, CENTROS, equipe, rotEq, LOCAIS, idSaldo, total, situacao, abaixo, gravarMov, desfazerMov, TIPOS, msgErro, marca, engemont, rodape, comecar, sair, abrirReposicao, emailDe, usuarioValido, mostraUsuario, criarAcesso } = C;
+const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+const carregarXLSX = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => document.head.append(h('script', { src: XLSX_URL, onload: ok, onerror: () => no({ code: 'unavailable' }) })));
+let EU = null, saldos = new Map(), materiais = new Map(), hoje = [], carregou = false;
+const f = { equipe: '', local: '', busca: '', situacao: 'com' };
+const col = n => C.F.collection(C.db, n), ref = (n, id) => C.F.doc(C.db, n, id);
+const ler = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+async function ocupado(btn, fn) {
+  const t = btn.textContent; btn.disabled = true; btn.textContent = 'Aguarde...';
+  try { await fn(); } catch (e) { console.error(e); aviso('Não foi possível concluir', e?.msg || msgErro(e)); }
+  finally { btn.disabled = false; btn.textContent = t; }
+}
+const online = () => { if (navigator.onLine) return true; aviso('Sem internet', 'Conecte o computador à internet para gravar.'); return false; };
+const campo = (rot, props = {}, cls = '') => { const i = h(props.opcoes ? 'select' : 'input', { 'aria-label': rot, ...props, opcoes: null }, (props.opcoes || []).map(([v, r]) => h('option', { value: v, selected: v === props.value }, r))); return { i, el: h('label', { class: cls }, rot, i) }; };
+const opEquipes = (todas, rotTodas = 'Todas as equipes') => [...(todas ? [['', rotTodas]] : [['', 'Escolha...']]), ...(todas ? CENTROS.filter(c => EQUIPES.filter(e => e.cc === c.cc).length > 1).map(c => ['cc:' + c.cc, `${c.cc} · ${c.cidade} (as duas equipes)`]) : []), ...EQUIPES.map(e => [e.id, rotEq(e.id)])];
+const naEquipe = (s, v) => !v || (v.startsWith('cc:') ? s.cc === v.slice(3) : s.equipe === v);
+const rotFiltro = v => !v ? 'Todas as equipes' : v.startsWith('cc:') ? `${v.slice(3)} · ${CENTROS.find(c => c.cc === v.slice(3))?.cidade}` : rotEq(v);
+const codDe = t => (String(t || '').match(/^\s*(\d{3,})/) || [])[1] || String(t || '').trim().split(/\s|·/)[0];
+const descDe = cod => materiais.get(cod)?.descricao || [...saldos.values()].find(s => s.codigo === cod)?.descricao || '';
+const janela = (titulo, cls, ...conteudo) => { const d = h('dialog', { class: 'grande ' + (cls || '') }, h('h3', {}, titulo), ...conteudo); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d; };
+const fechar = d => h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar');
+
+/* ---------- tela principal ---------- */
+function filtrados() {
+  const b = chave(f.busca);
+  return [...saldos.values()].filter(s => naEquipe(s, f.equipe) && (!b || chave(s.codigo + ' ' + s.descricao).includes(b))
+    && (!f.local || (Number(s[f.local]) || 0) !== 0)
+    && (!f.situacao || (f.situacao === 'com' ? total(s) !== 0 || abaixo(s) : situacao(s).tipo === f.situacao)));
+}
+let limite = 400;
+function desenhar() {
+  if (!$('#corpo')) return;
+  const base = [...saldos.values()].filter(s => naEquipe(s, f.equipe)), l = filtrados().sort((a, b) => a.equipe.localeCompare(b.equipe) || String(a.descricao).localeCompare(String(b.descricao), 'pt-BR'));
+  const soma = k => base.reduce((t, s) => t + (Number(s[k]) || 0), 0), saidasHoje = hoje.filter(m => m.tipo === 'saida' && !m.desfeito && naEquipe(m, f.equipe)).length;
+  $('#cards').replaceChildren(...[['', 'Materiais com saldo', base.filter(s => total(s) > 0).length], ['est', 'Saldo no estoque', qtd(soma('estoque'))], ['vei', 'Saldo nos veículos', qtd(soma('veiculo'))], ['alerta', 'Abaixo do mínimo', base.filter(abaixo).length], ['sai', 'Saídas hoje', saidasHoje]]
+    .map(([c, r, n]) => h('button', { class: c, type: 'button', tabindex: -1 }, h('span', {}, r), h('strong', {}, String(n)))));
+  const varias = !f.equipe || f.equipe.startsWith('cc:');
+  $('#cab').replaceChildren(h('tr', {}, ['CÓDIGO', 'DESCRIÇÃO', varias && 'EQUIPE', 'ESTOQUE', 'VEÍCULO', 'TOTAL', 'MÍNIMO', 'SITUAÇÃO', ''].filter(x => x !== false).map((t, i) => h('th', { class: i >= (varias ? 3 : 2) && i <= (varias ? 6 : 5) ? 'num' : '' }, t))));
+  $('#corpo').replaceChildren(...l.slice(0, limite).map(s => {
+    const st = situacao(s), mi = h('input', { class: 'mi', type: 'number', min: 0, step: 'any', value: s.minimo || '', 'aria-label': 'Mínimo de ' + s.codigo, title: 'Mínimo: altere e aperte Enter',
+      onchange: e => { const v = Number(e.target.value) || 0; C.F.updateDoc(ref('sf_saldos', s.id), { minimo: v }).then(() => toast(`Mínimo de ${s.codigo} salvo: ${qtd(v)}`)).catch(er => aviso('Não salvou', msgErro(er))); } });
+    return h('tr', { class: st.tipo === 'min' ? 'min' : '' }, h('td', {}, s.codigo), h('td', {}, s.descricao), varias && h('td', {}, equipe(s.equipe).nome), h('td', { class: 'num' }, qtd(s.estoque)), h('td', { class: 'num' }, qtd(s.veiculo)), h('td', { class: 'num' }, h('b', {}, qtd(total(s)))),
+      h('td', { class: 'num' }, mi), h('td', {}, h('span', { class: 'tag ' + st.tipo }, st.texto)), h('td', {}, h('button', { class: 'lk', type: 'button', onclick: () => extrato(s.equipe, s.codigo) }, 'Extrato')));
+  }));
+  $('#fim').replaceChildren(...(!l.length ? [h('div', { class: 'vazio' }, !carregou ? 'Carregando materiais...' : saldos.size ? 'Nenhum material neste filtro.' : 'Nenhum material ainda. Use "Importar planilhas" ou "Entrada".')] : l.length > limite ? [h('div', { class: 'vazio' }, h('button', { class: 'btn2', type: 'button', onclick: () => { limite += 400; desenhar(); } }, `Mostrar mais (${l.length - limite})`))] : []));
+  const dl = $('#mats'), op = [...new Map([...[...saldos.values()].map(s => [s.codigo, s.descricao]), ...[...materiais.values()].map(m => [m.codigo, m.descricao])]).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'));
+  if (dl.dataset.n !== String(op.length)) { dl.dataset.n = op.length; dl.replaceChildren(...op.map(([c, d]) => h('option', { value: `${c} · ${d}` }))); }
+}
+
+/* ---------- entrada, saída e transferência ---------- */
+function lancar(tipo) {
+  const eq = campo(tipo === 'transf' ? 'Equipe de origem' : 'Equipe', { opcoes: opEquipes(false), value: !f.equipe || f.equipe.startsWith('cc:') ? '' : f.equipe, required: true });
+  const loc = campo(tipo === 'entrada' ? 'Entra no' : 'Sai do', { opcoes: [['estoque', 'Estoque'], ['veiculo', 'Veículo']], value: 'estoque' });
+  const eq2 = campo('Equipe de destino', { opcoes: opEquipes(false), value: '' }), loc2 = campo('Entra no', { opcoes: [['veiculo', 'Veículo'], ['estoque', 'Estoque']], value: 'veiculo' });
+  const docu = campo('Nota fiscal ou GTM', { placeholder: 'Ex.: 10578' }), ordem = campo('O.S ou requisição', { placeholder: 'Ex.: 6332161 ou 300323174' }), end = campo('Endereço de aplicação', {}, 'cheia');
+  const data = campo('Data', { type: 'date', value: isoLocal(), required: true }), obs = campo('Observação', {}, 'cheia');
+  const corpo = h('div', { class: 'itens' }), itens = [];
+  const linha = () => {
+    const m = h('input', { list: 'mats', placeholder: 'Código ou descrição', 'aria-label': 'Material', required: true }), q = h('input', { type: 'number', min: 0, step: 'any', placeholder: 'Qtd', 'aria-label': 'Quantidade', required: true });
+    const nd = h('input', { placeholder: 'Descrição do material novo', 'aria-label': 'Descrição do material novo', hidden: true }), info = h('small', {});
+    const x = { m, q, nd, info };
+    const ver = () => {
+      const cod = codDe(m.value), d = descDe(cod), s = saldos.get(idSaldo(eq.i.value, cod));
+      nd.hidden = !(tipo === 'entrada' && cod && /^\d{3,}$/.test(cod) && !d);
+      info.textContent = !cod ? '' : !d && nd.hidden ? 'Material não encontrado' : `${d || 'Material novo'}${tipo !== 'entrada' && eq.i.value ? ` · disponível no ${LOCAIS[loc.i.value].toLowerCase()}: ${qtd(s?.[loc.i.value])}` : ''}`;
+    };
+    x.ver = ver; m.addEventListener('input', ver); m.addEventListener('change', ver);
+    const el = h('div', { class: 'it' }, h('label', {}, 'Material', m, nd, info), h('label', {}, 'Quantidade', q), h('button', { class: 'btn2', type: 'button', onclick: () => { el.remove(); itens.splice(itens.indexOf(x), 1); } }, 'Remover'));
+    itens.push(x); corpo.append(el); m.focus();
+  };
+  const verTudo = () => itens.forEach(x => x.ver());
+  for (const s of [eq.i, loc.i]) s.addEventListener('change', verTudo);
+  eq.i.addEventListener('change', () => { if (tipo === 'transf' && !eq2.i.value) eq2.i.value = eq.i.value; });
+  const btn = h('button', { class: 'btn' }, { entrada: 'Gravar entrada', saida: 'Gravar saída', transf: 'Gravar transferência' }[tipo]);
+  const d = janela({ entrada: 'Entrada de material', saida: 'Saída de material', transf: 'Transferência' }[tipo], 'xl',
+    h('form', { onsubmit: e => { e.preventDefault(); ocupado(btn, async () => {
+      if (!online()) return;
+      const e1 = eq.i.value, l1 = loc.i.value, e2 = eq2.i.value, l2 = loc2.i.value;
+      if (!e1) return aviso('Falta a equipe', 'Escolha a equipe.');
+      if (tipo === 'transf' && (!e2 || (e1 === e2 && l1 === l2))) return aviso('Confira a transferência', 'Escolha um destino diferente da origem.');
+      const lidos = itens.map(x => ({ cod: codDe(x.m.value), q: Number(x.q.value), nd: x.nd.value.trim().toUpperCase(), novo: !x.nd.hidden }));
+      if (!lidos.length) return aviso('Nenhum material', 'Adicione pelo menos um material.');
+      const ruins = lidos.filter(x => !x.cod || !(x.q > 0) || (x.novo ? !x.nd : !descDe(x.cod)));
+      if (ruins.length) return aviso('Confira os materiais', 'Cada linha precisa de um material da lista (ou código e descrição do material novo) e de uma quantidade maior que zero.');
+      if (tipo !== 'entrada') {
+        const soma = new Map(); lidos.forEach(x => soma.set(x.cod, (soma.get(x.cod) || 0) + x.q));
+        const falta = [...soma].filter(([c, q]) => q > (Number(saldos.get(idSaldo(e1, c))?.[l1]) || 0) + 1e-9);
+        if (falta.length && !await aviso('Saldo insuficiente', `No ${LOCAIS[l1].toLowerCase()} de ${equipe(e1).nome} não há saldo suficiente de:\n` + falta.map(([c, q]) => `${c} - pedido ${qtd(q)}, disponível ${qtd(saldos.get(idSaldo(e1, c))?.[l1])}`).join('\n') + '\n\nGravar mesmo assim? O saldo ficará negativo.', [['Corrigir', false], ['Gravar mesmo assim', true]])) return;
+      }
+      const b = C.F.writeBatch(C.db);
+      for (const x of lidos) {
+        if (x.novo) { b.set(ref('sf_materiais', x.cod), { codigo: x.cod, descricao: x.nd }); materiais.set(x.cod, { codigo: x.cod, descricao: x.nd }); }
+        gravarMov(b, { tipo, equipe: e1, local: l1, equipe_para: tipo === 'transf' ? e2 : '', local_para: tipo === 'transf' ? l2 : '', codigo: x.cod, descricao: x.novo ? x.nd : descDe(x.cod), qtd: x.q, doc: docu.i.value.trim(), ordem: ordem.i.value.trim(), endereco: end.i.value.trim(), obs: obs.i.value.trim(), data: data.i.value }, EU);
+      }
+      await b.commit(); d.close(); toast(`${TIPOS[tipo]} gravada: ${lidos.length} ${lidos.length === 1 ? 'material' : 'materiais'}.`);
+    }); } },
+    h('div', { class: 'g g3' }, eq.el, loc.el, data.el, ...(tipo === 'transf' ? [eq2.el, loc2.el] : []), ...(tipo === 'entrada' ? [docu.el] : tipo === 'saida' ? [ordem.el, end.el] : []), obs.el),
+    h('h2', {}, 'Materiais'), corpo, h('button', { class: 'btn2', type: 'button', onclick: linha, style: 'margin-bottom:14px' }, '+ Adicionar material'),
+    h('div', { class: 'linha' }, btn, fechar({ close: () => d.close() }))));
+  linha();
+}
+
+/* ---------- extrato do material ---------- */
+async function extrato(eq, cod) {
+  const l = ler(await C.F.getDocs(C.F.query(col('sf_movs'), C.F.where('equipe', '==', eq), C.F.where('codigo', '==', cod))));
+  const l2 = ler(await C.F.getDocs(C.F.query(col('sf_movs'), C.F.where('equipe_para', '==', eq), C.F.where('codigo', '==', cod))));
+  const todos = [...new Map([...l, ...l2].map(m => [m.id, m])).values()].sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.criado_em || '').localeCompare(b.criado_em || ''));
+  const s = { estoque: 0, veiculo: 0 }, linhas = todos.map(m => {
+    const efeito = { estoque: 0, veiculo: 0 };
+    if (!m.desfeito) {
+      if (m.tipo === 'entrada') efeito[m.local] += m.qtd; else if (m.tipo === 'saida') efeito[m.local] -= m.qtd; else if (m.tipo === 'ajuste') efeito[m.local] += m.delta;
+      else if (m.tipo === 'transf') { if (m.equipe === eq) efeito[m.local] -= m.qtd; if (m.equipe_para === eq) efeito[m.local_para] += m.qtd; }
+    }
+    s.estoque += efeito.estoque; s.veiculo += efeito.veiculo;
+    const ent = efeito.estoque + efeito.veiculo > 0 || (m.tipo === 'transf' && m.equipe_para === eq && m.equipe !== eq) ? m.qtd : m.tipo === 'ajuste' && m.delta > 0 ? m.delta : '';
+    const sai = m.tipo === 'saida' || (m.tipo === 'transf' && m.equipe === eq && m.equipe_para !== eq) ? m.qtd : m.tipo === 'ajuste' && m.delta < 0 ? -m.delta : '';
+    const onde = m.tipo === 'transf' ? `${m.equipe === eq ? LOCAIS[m.local] : equipe(m.equipe).nome + ' ' + LOCAIS[m.local]} → ${m.equipe_para === eq ? LOCAIS[m.local_para] : equipe(m.equipe_para).nome + ' ' + LOCAIS[m.local_para]}` : LOCAIS[m.local];
+    return { m, ent, sai, onde, est: s.estoque, vei: s.veiculo };
+  });
+  const sd = saldos.get(idSaldo(eq, cod)) || {};
+  const baixar = h('button', { class: 'btn2', type: 'button', onclick: () => ocupado(baixar, async () => planilha(`Extrato_${cod}_${eq}`, 'Extrato', ['DATA', 'TIPO', 'LOCAL', 'ENTRADA', 'SAÍDA', 'SALDO ESTOQUE', 'SALDO VEÍCULO', 'NF / GTM', 'O.S / REQUISIÇÃO', 'ENDEREÇO / OBS.', 'LANÇADO POR', 'SITUAÇÃO'],
+    linhas.map(x => [dia(x.m.data), TIPOS[x.m.tipo], x.onde, x.ent, x.sai, x.est, x.vei, x.m.doc, x.m.ordem, x.m.endereco || x.m.obs, x.m.por_nome, x.m.desfeito ? 'DESFEITO' : '']))) }, 'Baixar em Excel');
+  const d = janela(`${cod} · ${descDe(cod)}`, 'xl', h('p', { class: 'dica' }, `${rotEq(eq)} · Estoque ${qtd(sd.estoque)} · Veículo ${qtd(sd.veiculo)} · Total ${qtd(total(sd))}${sd.minimo ? ' · Mínimo ' + qtd(sd.minimo) : ''}`),
+    h('div', { class: 'rolar' }, h('table', {}, h('thead', {}, h('tr', {}, ['DATA', 'TIPO', 'LOCAL', 'ENTRADA', 'SAÍDA', 'EST.', 'VEÍC.', 'NF / GTM', 'O.S / REQ.', 'ENDEREÇO / OBS.', 'POR'].map((t, i) => h('th', { class: i >= 3 && i <= 6 ? 'num' : '' }, t)))),
+      h('tbody', {}, linhas.length ? linhas.slice().reverse().map(x => h('tr', { style: x.m.desfeito ? 'opacity:.45;text-decoration:line-through' : '' }, h('td', {}, br(x.m.data)), h('td', {}, TIPOS[x.m.tipo]), h('td', {}, x.onde), h('td', { class: 'num' }, x.ent === '' ? '' : qtd(x.ent)), h('td', { class: 'num' }, x.sai === '' ? '' : qtd(x.sai)), h('td', { class: 'num' }, qtd(x.est)), h('td', { class: 'num' }, qtd(x.vei)), h('td', {}, x.m.doc), h('td', {}, x.m.ordem), h('td', {}, x.m.endereco || x.m.obs), h('td', {}, x.m.por_nome))) : h('tr', {}, h('td', { colspan: 11, class: 'vazio' }, 'Sem movimentos.'))))),
+    h('div', { class: 'linha', style: 'margin-top:12px' }, baixar, h('button', { class: 'btn2', type: 'button', onclick: () => { d.close(); } }, 'Fechar')));
+}
+
+/* ---------- planilhas Excel ---------- */
+const dia = iso => iso ? { t: 'n', v: Date.UTC(...iso.split('-').map((x, i) => i === 1 ? x - 1 : +x)) / 864e5 + 25569, z: 'dd/mm/yyyy' } : '';
+async function planilha(nome, aba, cab, linhas, larg) {
+  if (!linhas.length) return aviso('Nada para baixar', 'Nenhum dado encontrado.');
+  await carregarXLSX();
+  const ws = XLSX.utils.aoa_to_sheet([cab, ...linhas]);
+  ws['!cols'] = (larg || cab.map(c => Math.max(10, c.length + 2))).map(wch => ({ wch })); ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: linhas.length, c: cab.length - 1 } }) };
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, aba.slice(0, 30)); XLSX.writeFile(wb, `${nome}_${isoLocal()}.xlsx`);
+}
+const movsPeriodo = async (a, b) => ler(await C.F.getDocs(C.F.query(col('sf_movs'), C.F.where('data', '>=', a), C.F.where('data', '<=', b))));
+
+/* ---------- movimentos ---------- */
+function telaMovimentos() {
+  const de = campo('Data de', { type: 'date', value: isoLocal() }), ate = campo('Até', { type: 'date', value: isoLocal() }), eq = campo('Equipe', { opcoes: opEquipes(true), value: f.equipe });
+  const tp = campo('Tipo', { opcoes: [['', 'Todos'], ...Object.entries(TIPOS)], value: '' }), corpo = h('tbody', {}), info = h('p', { class: 'dica' });
+  let lista = [];
+  const mostrar = () => {
+    const l = lista.filter(m => (naEquipe(m, eq.i.value) || (m.equipe_para && naEquipe({ equipe: m.equipe_para, cc: equipe(m.equipe_para).cc }, eq.i.value))) && (!tp.i.value || m.tipo === tp.i.value)).sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.criado_em || '').localeCompare(a.criado_em || ''));
+    info.textContent = `${l.length} ${l.length === 1 ? 'movimento' : 'movimentos'}.`;
+    corpo.replaceChildren(...l.slice(0, 1500).map(m => h('tr', { style: m.desfeito ? 'opacity:.45' : '' }, h('td', {}, br(m.data)), h('td', {}, hora(m.criado_em)), h('td', {}, TIPOS[m.tipo]), h('td', {}, equipe(m.equipe).nome), h('td', {}, m.codigo), h('td', {}, m.descricao),
+      h('td', { class: 'num' }, qtd(m.tipo === 'ajuste' ? m.delta : m.qtd)), h('td', {}, m.tipo === 'transf' ? `${LOCAIS[m.local]} → ${m.equipe_para !== m.equipe ? equipe(m.equipe_para).nome + ' ' : ''}${LOCAIS[m.local_para]}` : LOCAIS[m.local]), h('td', {}, m.doc || m.ordem), h('td', {}, m.endereco || m.obs), h('td', {}, m.por_nome),
+      h('td', {}, m.desfeito ? 'Desfeito' : m.origem === 'IMPORTACAO' ? '' : h('button', { class: 'lk', type: 'button', onclick: async () => {
+        if (!online()) return;
+        if (!await aviso('Desfazer movimento', `${TIPOS[m.tipo]} de ${qtd(m.qtd)} - ${m.codigo} ${m.descricao}\n\nO saldo volta ao que era e o movimento fica no histórico como desfeito.`, [['Desfazer', true], ['Cancelar', false]])) return;
+        try { const b = C.F.writeBatch(C.db); desfazerMov(b, m, EU); await b.commit(); m.desfeito = true; mostrar(); toast('Movimento desfeito.'); } catch (e) { aviso('Não foi possível desfazer', msgErro(e)); }
+      } }, 'Desfazer')))));
+  };
+  const buscar = h('button', { class: 'btn', type: 'button', onclick: () => ocupado(buscar, async () => { const a = de.i.value || ate.i.value, b = ate.i.value || de.i.value; if (!a) return aviso('Escolha a data', 'Preencha pelo menos uma data.'); lista = await movsPeriodo(a, b); mostrar(); }) }, 'Buscar');
+  const baixar = h('button', { class: 'btn2', type: 'button', onclick: () => ocupado(baixar, () => planilha('Movimentos', 'Movimentos', ['DATA', 'HORA', 'TIPO', 'CC', 'EQUIPE', 'CÓDIGO', 'DESCRIÇÃO', 'QUANTIDADE', 'LOCAL', 'DESTINO', 'NF / GTM', 'O.S / REQUISIÇÃO', 'ENDEREÇO', 'OBSERVAÇÃO', 'LANÇADO POR', 'ORIGEM', 'SITUAÇÃO'],
+    lista.filter(m => naEquipe(m, eq.i.value) && (!tp.i.value || m.tipo === tp.i.value)).map(m => [dia(m.data), hora(m.criado_em), TIPOS[m.tipo], m.cc, equipe(m.equipe).nome, m.codigo, m.descricao, m.tipo === 'ajuste' ? m.delta : m.qtd, LOCAIS[m.local], m.tipo === 'transf' ? `${equipe(m.equipe_para).nome} ${LOCAIS[m.local_para]}` : '', m.doc, m.ordem, m.endereco, m.obs, m.por_nome, m.origem, m.desfeito ? 'DESFEITO' : '']))) }, 'Baixar em Excel');
+  eq.i.addEventListener('change', mostrar); tp.i.addEventListener('change', mostrar);
+  const d = janela('Movimentos', 'xl', h('div', { class: 'linha', style: 'align-items:end;margin-bottom:10px' }, de.el, ate.el, eq.el, tp.el, buscar, baixar), info,
+    h('div', { class: 'rolar' }, h('table', {}, h('thead', {}, h('tr', {}, ['DATA', 'HORA', 'TIPO', 'EQUIPE', 'CÓDIGO', 'DESCRIÇÃO', 'QTD', 'LOCAL', 'NF / O.S', 'ENDEREÇO / OBS.', 'POR', ''].map(t => h('th', { class: t === 'QTD' ? 'num' : '' }, t)))), corpo)),
+    h('div', { class: 'linha', style: 'margin-top:12px' }, h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar')));
+  buscar.click();
+}
+
+/* ---------- relatórios ---------- */
+function telaRelatorios() {
+  const ini = new Date(); ini.setDate(1);
+  const de = campo('Data de', { type: 'date', value: isoLocal(ini) }), ate = campo('Até', { type: 'date', value: isoLocal() }), eq = campo('Equipe', { opcoes: opEquipes(true), value: f.equipe });
+  const per = () => { const a = de.i.value || ate.i.value, b = ate.i.value || de.i.value; if (!a) throw { msg: 'Preencha o período.' }; return [a, b]; };
+  const doFiltro = () => [...saldos.values()].filter(s => naEquipe(s, eq.i.value));
+  const acao = (rot, fn, cls = 'btn2') => { const b = h('button', { class: cls, type: 'button', style: 'text-align:left' }, rot); b.addEventListener('click', () => ocupado(b, fn)); return b; };
+  const saldo = () => planilha('Saldo', 'Saldo', ['CC', 'CIDADE', 'EQUIPE', 'CÓDIGO', 'DESCRIÇÃO', 'ESTOQUE', 'VEÍCULO', 'TOTAL', 'MÍNIMO', 'REPOR', 'SITUAÇÃO'],
+    doFiltro().sort((a, b) => a.equipe.localeCompare(b.equipe) || String(a.descricao).localeCompare(String(b.descricao), 'pt-BR')).map(s => [s.cc, equipe(s.equipe).cidade, equipe(s.equipe).nome, s.codigo, s.descricao, Number(s.estoque) || 0, Number(s.veiculo) || 0, total(s), Number(s.minimo) || 0, Math.max(0, (Number(s.minimo) || 0) - total(s)), situacao(s).texto]), [7, 20, 22, 10, 42, 10, 10, 10, 10, 10, 18]);
+  const movs = async () => { const [a, b] = per(); const l = (await movsPeriodo(a, b)).filter(m => naEquipe(m, eq.i.value)).sort((x, y) => (x.data || '').localeCompare(y.data || ''));
+    return planilha('Movimentos', 'Movimentos', ['DATA', 'TIPO', 'CC', 'EQUIPE', 'CÓDIGO', 'DESCRIÇÃO', 'QUANTIDADE', 'LOCAL', 'DESTINO', 'NF / GTM', 'O.S / REQUISIÇÃO', 'ENDEREÇO', 'LANÇADO POR', 'SITUAÇÃO'],
+      l.map(m => [dia(m.data), TIPOS[m.tipo], m.cc, equipe(m.equipe).nome, m.codigo, m.descricao, m.tipo === 'ajuste' ? m.delta : m.qtd, LOCAIS[m.local], m.tipo === 'transf' ? `${equipe(m.equipe_para).nome} ${LOCAIS[m.local_para]}` : '', m.doc, m.ordem, m.endereco, m.por_nome, m.desfeito ? 'DESFEITO' : ''])); };
+  const usados = async () => { const [a, b] = per(); const l = (await movsPeriodo(a, b)).filter(m => m.tipo === 'saida' && !m.desfeito && naEquipe(m, eq.i.value)), g = new Map();
+    for (const m of l) { const k = m.cc + '|' + m.codigo, x = g.get(k) || { cc: m.cc, codigo: m.codigo, descricao: m.descricao, q: 0, n: 0 }; x.q += Number(m.qtd) || 0; x.n++; g.set(k, x); }
+    const por = new Map(); for (const x of g.values()) { if (!por.has(x.cc)) por.set(x.cc, []); por.get(x.cc).push(x); }
+    const linhas = [...por].sort((a, b) => a[0].localeCompare(b[0])).flatMap(([cc, xs]) => xs.sort((a, b) => b.q - a.q || b.n - a.n).map((x, i) => [cc, CENTROS.find(c => c.cc === cc)?.cidade || '', i + 1, x.codigo, x.descricao, x.q, x.n]));
+    return planilha(`Mais_usados_${a}_a_${b}`, 'Mais usados', ['CC', 'CIDADE', 'POSIÇÃO', 'CÓDIGO', 'DESCRIÇÃO', 'QUANTIDADE USADA', 'Nº DE SAÍDAS'], linhas, [7, 20, 9, 10, 44, 17, 13]); };
+  const centros = async () => { const [a, b] = per(); const l = (await movsPeriodo(a, b)).filter(m => !m.desfeito), linhas = [];
+    for (const c of CENTROS) {
+      const mv = l.filter(m => m.cc === c.cc), s = [...saldos.values()].filter(x => x.cc === c.cc), soma = (arr, fn) => arr.reduce((t, x) => t + fn(x), 0);
+      const entra = soma(mv.filter(m => m.tipo === 'entrada'), m => m.qtd) + soma(l.filter(m => m.tipo === 'transf' && equipe(m.equipe_para).cc === c.cc && m.cc !== c.cc), m => m.qtd);
+      const sai = soma(mv.filter(m => m.tipo === 'saida'), m => m.qtd), tr = soma(mv.filter(m => m.tipo === 'transf' && equipe(m.equipe_para).cc !== c.cc), m => m.qtd), aj = soma(mv.filter(m => m.tipo === 'ajuste'), m => m.delta);
+      const r3 = v => Math.round(v * 1000) / 1000;
+      linhas.push([c.cc, c.cidade, r3(entra), r3(sai), r3(tr), r3(aj), r3(soma(s, x => Number(x.estoque) || 0)), r3(soma(s, x => Number(x.veiculo) || 0)), r3(soma(s, total)), s.filter(abaixo).length, s.filter(x => total(x) > 0).length]);
+    }
+    return planilha(`Centros_de_custo_${a}_a_${b}`, 'Centros de custo', ['CC', 'CIDADE', 'ENTRADAS NO PERÍODO', 'SAÍDAS NO PERÍODO', 'TRANSFERIDO PARA FORA', 'AJUSTES DE CONTAGEM', 'SALDO ESTOQUE (HOJE)', 'SALDO VEÍCULO (HOJE)', 'SALDO TOTAL (HOJE)', 'ITENS ABAIXO DO MÍNIMO', 'ITENS COM SALDO'], linhas, [7, 22, 12, 12, 14, 14, 14, 14, 14, 14, 12]); };
+  const d = janela('Relatórios', '', h('p', { class: 'dica' }, 'Todos saem em planilha Excel. Os relatórios do período usam a data do movimento.'), h('div', { class: 'g g3' }, de.el, ate.el, eq.el),
+    h('div', { style: 'display:grid;gap:8px' }, acao('Saldo atual (estoque, veículo, mínimo)', saldo), acao('Movimentos do período', movs), acao('Materiais mais usados por cidade (período)', usados), acao('Totais por centro de custo (período, todas as cidades)', centros)),
+    h('div', { class: 'linha', style: 'margin-top:14px' }, h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar')));
+}
+
+/* ---------- contagem ---------- */
+function telaContagens() {
+  const eq = campo('Equipe', { opcoes: opEquipes(false), value: !f.equipe || f.equipe.startsWith('cc:') ? '' : f.equipe }), loc = campo('Local', { opcoes: [['veiculo', 'Veículo'], ['estoque', 'Estoque']], value: 'veiculo' });
+  const cega = h('input', { type: 'checkbox', checked: true, style: 'width:18px;height:18px;display:inline-block;margin:0 8px 0 0;vertical-align:middle' });
+  const lista = h('div', {}), btn = h('button', { class: 'btn', type: 'button' }, 'Abrir contagem');
+  btn.addEventListener('click', () => ocupado(btn, async () => {
+    if (!online()) return; const e = eq.i.value; if (!e) return aviso('Falta a equipe', 'Escolha a equipe.');
+    const itens = {}; for (const s of saldos.values()) if (s.equipe === e && (Number(s[loc.i.value]) || 0) !== 0) itens[s.codigo] = { descricao: s.descricao, sistema: Number(s[loc.i.value]) || 0 };
+    if (!Object.keys(itens).length && !await aviso('Lista vazia', `O ${LOCAIS[loc.i.value].toLowerCase()} desta equipe está sem saldo no sistema. O técnico poderá incluir os materiais que encontrar. Abrir mesmo assim?`, [['Abrir', true], ['Cancelar', false]])) return;
+    await C.F.setDoc(C.F.doc(col('sf_contagens')), { equipe: e, local: loc.i.value, cega: cega.checked, status: 'aberta', itens, contado: {}, aberta_em: new Date().toISOString(), aberta_por: EU.nome });
+    toast('Contagem aberta. O técnico já vê no celular.');
+  }));
+  const parar = C.F.onSnapshot(col('sf_contagens'), s => {
+    const l = ler(s).sort((a, b) => (b.aberta_em || '').localeCompare(a.aberta_em || '')).slice(0, 40);
+    lista.replaceChildren(...(l.length ? l.map(c => h('div', { class: 'linha', style: 'border-top:1px solid var(--linha);padding:10px 0' }, h('span', { style: 'flex:1' }, h('b', {}, `${rotEq(c.equipe)} · ${LOCAIS[c.local]}`), ` · aberta em ${dataDe(c.aberta_em)} ${hora(c.aberta_em)}${c.cega ? ' · às cegas' : ''}`),
+      h('span', { class: 'tag ' + (c.status === 'aprovada' ? 'ok' : c.status === 'enviada' ? 'min' : 'zero') }, { aberta: 'AGUARDANDO O TÉCNICO', enviada: 'ENVIADA, CONFERIR', aprovada: 'APROVADA' }[c.status]),
+      h('button', { class: 'btn2', type: 'button', onclick: () => conferir(c) }, c.status === 'aprovada' ? 'Ver' : 'Conferir'))) : [h('p', { class: 'dica' }, 'Nenhuma contagem ainda.')]));
+  }, e => lista.replaceChildren(h('p', { class: 'dica' }, msgErro(e))));
+  const d = janela('Contagem', 'grande', h('p', { class: 'dica' }, 'Abra a contagem aqui. O técnico conta no celular e envia. Depois você confere a diferença e aprova o ajuste do saldo.'),
+    h('div', { class: 'g' }, eq.el, loc.el), h('label', { style: 'font-size:14px;color:var(--texto);margin-bottom:12px' }, cega, 'Às cegas (o técnico não vê o saldo do sistema)'), btn, h('h2', {}, 'Contagens'), lista,
+    h('div', { class: 'linha', style: 'margin-top:12px' }, h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar')));
+  d.addEventListener('close', parar);
+}
+function conferir(c) {
+  const ok = c.status === 'aprovada', ins = {};
+  const todos = { ...(c.itens || {}) }; for (const k of Object.keys(c.contado || {})) if (!todos[k]) todos[k] = { descricao: descDe(k) || saldos.get(idSaldo(c.equipe, k))?.descricao || '', sistema: 0, extra: true };
+  const linhas = Object.entries(todos).sort((a, b) => String(a[1].descricao).localeCompare(String(b[1].descricao), 'pt-BR')).map(([cod, it]) => {
+    const atual = Number(saldos.get(idSaldo(c.equipe, cod))?.[c.local]) || 0, cont = c.contado?.[cod];
+    const dif = h('td', { class: 'num' }), i = h('input', { type: 'number', min: 0, step: 'any', value: cont ?? '', disabled: ok, style: 'width:90px;padding:4px 6px;text-align:right', 'aria-label': 'Contado ' + cod });
+    const ver = () => { const v = i.value === '' ? null : Number(i.value) - atual; dif.textContent = v === null ? '' : v > 0 ? '+' + qtd(v) : qtd(v); dif.className = 'num ' + (v > 0 ? 'dif-pos' : v < 0 ? 'dif-neg' : ''); };
+    i.addEventListener('input', ver); ver(); ins[cod] = { i, atual, descricao: it.descricao };
+    return h('tr', {}, h('td', {}, cod), h('td', {}, it.descricao, it.extra ? ' (incluído pelo técnico)' : ''), h('td', { class: 'num' }, qtd(it.sistema)), h('td', { class: 'num' }, qtd(atual)), h('td', { class: 'num' }, i), dif);
+  });
+  const apr = h('button', { class: 'btn', type: 'button', hidden: ok }, 'Aprovar e ajustar o saldo'), canc = h('button', { class: 'btn2', type: 'button', hidden: ok, style: 'color:var(--alerta)' }, 'Cancelar contagem');
+  apr.addEventListener('click', () => ocupado(apr, async () => {
+    if (!online()) return;
+    const difs = Object.entries(ins).filter(([, x]) => x.i.value !== '').map(([cod, x]) => ({ cod, contado: Number(x.i.value), delta: Number(x.i.value) - x.atual, descricao: x.descricao }));
+    const vazios = Object.values(ins).filter(x => x.i.value === '').length;
+    const mud = difs.filter(x => Math.abs(x.delta) > 1e-9);
+    if (!await aviso('Aprovar contagem', `${mud.length} ${mud.length === 1 ? 'material terá' : 'materiais terão'} o saldo ajustado.${vazios ? `\n${vazios} sem contagem não mudam.` : ''}`, [['Aprovar', true], ['Voltar', false]])) return;
+    const b = C.F.writeBatch(C.db);
+    for (const x of mud) gravarMov(b, { tipo: 'ajuste', equipe: c.equipe, local: c.local, codigo: x.cod, descricao: x.descricao, qtd: Math.abs(x.delta), delta: x.delta, obs: `Contagem de ${dataDe(c.aberta_em)}: contado ${qtd(x.contado)}`, origem: 'CONTAGEM' }, EU);
+    b.update(ref('sf_contagens', c.id), { status: 'aprovada', contado: Object.fromEntries(difs.map(x => [x.cod, x.contado])), aprovada_em: new Date().toISOString(), aprovada_por: EU.nome });
+    await b.commit(); d.close(); toast('Contagem aprovada e saldo ajustado.');
+  }));
+  canc.addEventListener('click', () => ocupado(canc, async () => { if (await aviso('Cancelar contagem', 'A contagem será apagada e nada muda no saldo.', [['Cancelar contagem', true], ['Voltar', false]])) { await C.F.deleteDoc(ref('sf_contagens', c.id)); d.close(); } }));
+  const d = janela(`Contagem · ${rotEq(c.equipe)} · ${LOCAIS[c.local]}`, 'xl', h('p', { class: 'dica' }, `${c.status === 'aberta' ? 'O técnico ainda não enviou. Você também pode digitar a contagem aqui.' : c.status === 'enviada' ? `Enviada por ${c.enviada_por || 'técnico'} em ${dataDe(c.enviada_em)} ${hora(c.enviada_em)}.` : `Aprovada por ${c.aprovada_por || ''} em ${dataDe(c.aprovada_em)}.`} A diferença é calculada sobre o saldo de agora, que já conta as saídas feitas depois da abertura.`),
+    h('div', { class: 'rolar' }, h('table', {}, h('thead', {}, h('tr', {}, ['CÓDIGO', 'DESCRIÇÃO', 'NA ABERTURA', 'SALDO AGORA', 'CONTADO', 'DIFERENÇA'].map((t, i) => h('th', { class: i >= 2 ? 'num' : '' }, t)))), h('tbody', {}, linhas))),
+    h('div', { class: 'linha', style: 'margin-top:12px' }, apr, canc, h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar')));
+}
+
+/* ---------- avisos de mínimo ---------- */
+const DESTINOS = { email_ativo: true, emails: [], zap_ativo: false, numeros: [], hora: '07:00' };
+const lerDestinos = async () => ({ ...DESTINOS, ...((await C.F.getDoc(ref('sf_config', 'destinos'))).data() || {}) });
+const numeroZap = t => { let n = String(t).replace(/\D/g, '').replace(/^0+/, ''); if (n.length === 10 || n.length === 11) n = '55' + n; return /^55[1-9]\d{9,10}$/.test(n) ? n : ''; };
+const mostraZap = n => n.replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3');
+const textoMin = l => `*StockFlow Pro: ${l.length} ${l.length === 1 ? 'material abaixo' : 'materiais abaixo'} do mínimo*\n\n` + l.slice(0, 40).map(s => `• ${equipe(s.equipe).nome} - ${s.codigo} ${s.descricao}: ${qtd(total(s))} (mín. ${qtd(s.minimo)})`).join('\n') + (l.length > 40 ? `\n...e mais ${l.length - 40}` : '') + `\n\n${new URL('./pc.html', location.href).href}`;
+function listaDestinos(itens, rotulo, props) {
+  const corpo = h('div', {});
+  const linha = (x = { nome: '', valor: '', ativo: true }) => {
+    const at = h('input', { type: 'checkbox', checked: x.ativo, 'aria-label': 'Ativo', title: 'Ativo', style: 'width:18px;height:18px;flex:none' }), nome = h('input', { value: x.nome, placeholder: 'Nome', 'aria-label': 'Nome' }), val = h('input', { ...props, value: x.valor, 'aria-label': rotulo });
+    const el = h('div', { class: 'linha', style: 'flex-wrap:nowrap;margin-bottom:8px' }, at, nome, val, h('button', { class: 'btn2', type: 'button', onclick: () => el.remove() }, 'Remover'));
+    el.ler = () => ({ nome: nome.value.trim(), valor: val.value.trim(), ativo: at.checked }); return el;
+  };
+  corpo.append(...(itens.length ? itens : [undefined]).map(x => linha(x)));
+  return { el: h('div', {}, corpo, h('button', { class: 'btn2', type: 'button', onclick: () => corpo.append(linha()) }, `+ Adicionar ${rotulo.toLowerCase()}`)), ler: () => [...corpo.children].map(x => x.ler()).filter(x => x.valor) };
+}
+async function telaAvisos() {
+  const dest = await lerDestinos();
+  const marcaC = (r, v) => { const i = h('input', { type: 'checkbox', checked: v, style: 'display:inline-block;width:18px;height:18px;margin:0 8px 0 0;vertical-align:middle' }); return { i, el: h('label', { style: 'font-size:14px;color:var(--texto);margin-bottom:8px' }, i, r) }; };
+  const hr = campo('Horário do resumo diário', { type: 'time', value: dest.hora || '07:00', required: true });
+  const aE = marcaC('Enviar por e-mail automaticamente', dest.email_ativo), emails = listaDestinos(dest.emails.map(x => ({ ...x, valor: x.email })), 'E-mail', { type: 'email', placeholder: 'nome@empresa.com.br' });
+  const aZ = marcaC('Enviar por WhatsApp automaticamente (precisa da API oficial da Meta)', dest.zap_ativo), nums = listaDestinos(dest.numeros.map(x => ({ ...x, valor: mostraZap(x.numero) })), 'Número', { type: 'tel', placeholder: '(16) 99999-9999' });
+  const salvar = h('button', { class: 'btn' }, 'Salvar'), teste = h('button', { class: 'btn2', type: 'button' }, 'Enviar teste'), st = h('p', { class: 'dica', role: 'status' });
+  const gravar = async extra => {
+    const e = emails.ler(), n = nums.ler().map(x => ({ ...x, numero: numeroZap(x.valor) }));
+    const ruim = [...e.filter(x => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x.valor)), ...n.filter(x => !x.numero)].map(x => x.valor);
+    if (ruim.length) { aviso('Confira os contatos', 'Não consegui entender:\n' + ruim.join('\n')); return false; }
+    const unicos = (l, k) => [...new Map(l.map(x => [x[k], x])).values()];
+    await C.F.setDoc(ref('sf_config', 'destinos'), { hora: hr.i.value, email_ativo: aE.i.checked, emails: unicos(e.map(x => ({ nome: x.nome, email: x.valor.toLowerCase(), ativo: x.ativo })), 'email'), zap_ativo: aZ.i.checked, numeros: unicos(n.map(x => ({ nome: x.nome, numero: x.numero, ativo: x.ativo })), 'numero'), teste_em: dest.teste_em || '', ...extra });
+    return true;
+  };
+  const zapAgora = async () => {
+    const l = [...saldos.values()].filter(abaixo), ns = nums.ler().map(x => ({ ...x, numero: numeroZap(x.valor) })).filter(x => x.numero && x.ativo);
+    if (!l.length) return aviso('Nada para enviar', 'Nenhum material abaixo do mínimo.'); if (!ns.length) return aviso('Nenhum número', 'Cadastre pelo menos um número de WhatsApp.');
+    const dz = janela('Enviar pelo WhatsApp', '', h('p', { class: 'dica' }, 'Clique em cada nome. O WhatsApp abre com a mensagem pronta, e você só confirma o envio.'),
+      ns.map(n => h('a', { class: 'btn2', style: 'display:block;margin-bottom:8px;text-decoration:none;color:inherit', target: '_blank', rel: 'noopener', href: `https://wa.me/${n.numero}?text=${encodeURIComponent(textoMin(l))}` }, `${n.nome || 'Sem nome'} - ${mostraZap(n.numero)}`)),
+      h('button', { class: 'btn', type: 'button', onclick: () => dz.close() }, 'Fechar'));
+  };
+  const robo = h('button', { class: 'btn2', type: 'button', onclick: () => ocupado(robo, async () => { if (online() && await gravar({})) await codigoRobo(); }) }, 'Gerar código do robô');
+  const form = h('form', { onsubmit: e => { e.preventDefault(); ocupado(salvar, async () => { if (online() && await gravar({})) { d.close(); toast('Avisos salvos.'); } }); } },
+    h('p', { class: 'dica' }, 'O robô avisa quando um material fica abaixo do mínimo e manda um resumo por dia no horário escolhido. O mínimo é definido na coluna "Mínimo" da tela principal.'), h('div', { class: 'g' }, hr.el),
+    h('h2', {}, 'Quem recebe por e-mail'), aE.el, emails.el, h('h2', { style: 'margin-top:18px' }, 'Quem recebe por WhatsApp'), h('p', { class: 'dica' }, 'Sem a API da Meta, use o botão "Enviar pelo WhatsApp agora", que abre a mensagem pronta.'), aZ.el, nums.el,
+    h('h2', { style: 'margin-top:18px' }, 'Robô de envio automático'), st, h('div', { class: 'linha', style: 'margin-bottom:18px' }, robo, teste),
+    h('div', { class: 'linha' }, salvar, h('button', { class: 'btn2', type: 'button', onclick: zapAgora }, 'Enviar pelo WhatsApp agora'), h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar')));
+  teste.addEventListener('click', () => ocupado(teste, async () => { if (online() && await gravar({ teste_em: new Date().toISOString() })) { dest.teste_em = new Date().toISOString(); aviso('Teste pedido', 'O robô envia o teste na próxima verificação, em até 30 minutos.'); } }));
+  const d = janela('Avisos de quantidade mínima', '', form);
+  const parar = C.F.onSnapshot(ref('sf_config', 'robo'), s => {
+    const r = s.data(), min = r && (Date.now() - new Date(r.ultima)) / 6e4;
+    st.textContent = !r ? 'Ainda não instalado. Sem o robô, os avisos só aparecem na tela.' : `${min > 75 ? 'PARADO. ' : 'Funcionando. '}Última verificação: ${new Date(r.ultima).toLocaleString('pt-BR')}.` + (r.erros?.length ? ` Problemas: ${r.erros.join(' | ')}` : '');
+    teste.hidden = !r;
+  }, e => { st.textContent = msgErro(e); });
+  d.addEventListener('close', parar);
+}
+async function codigoRobo() {
+  if (!await aviso('Gerar código do robô', 'Vou criar um acesso próprio para o robô do StockFlow e montar o código com ele. Se já houver um robô do StockFlow instalado, o código antigo deixa de funcionar.', [['Gerar código', true], ['Cancelar', false]])) return;
+  const modelo = await (await fetch('robo.js')).text(), email = `robo.sf.${Date.now()}@${C.config.projectId}.firebaseapp.com`, senha = [...crypto.getRandomValues(new Uint8Array(18))].map(x => x.toString(16).padStart(2, '0')).join('');
+  const antigos = (await C.F.getDocs(C.F.query(col('sf_usuarios'), C.F.where('papel', '==', 'robo')))).docs;
+  await criarAcesso({ nome: 'Robô de avisos', email, papel: 'robo', equipe: '' }, senha);
+  for (const a of antigos) await C.F.updateDoc(ref('sf_usuarios', a.id), { ativo: false });
+  const t = { PROJETO: C.config.projectId, CHAVE: C.config.apiKey, EMAIL: email, SENHA: senha, LINK: new URL('./pc.html', location.href).href };
+  const cod = modelo.replace(/@@([A-Z]+)@@/g, (_, k) => t[k]), area = h('textarea', { readOnly: true, rows: 8, value: cod, style: 'font-family:monospace;font-size:12px', 'aria-label': 'Código do robô' });
+  const cop = h('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(cod); } catch { area.select(); document.execCommand('copy'); } cop.textContent = 'Copiado'; } }, 'Copiar código');
+  const d = janela('Código do robô', '', h('ol', { style: 'line-height:1.6;padding-left:20px' }, ['Clique em "Copiar código".', 'Abra script.google.com e clique em "Novo projeto".', 'Apague o que estiver escrito, cole o código e salve (Ctrl + S).', 'No alto, escolha a função "instalar" e clique em "Executar".', 'Autorize com a sua conta Google. Os e-mails de aviso sairão dela.'].map(x => h('li', {}, x))),
+    h('p', { class: 'dica' }, 'Não envie este código para ninguém: ele contém o acesso do robô.'), area, h('div', { class: 'linha', style: 'margin-top:12px' }, cop, h('a', { class: 'btn2', href: 'https://script.google.com/home', target: '_blank', rel: 'noopener', style: 'text-decoration:none;color:inherit' }, 'Abrir script.google.com'), h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar')));
+}
+
+/* ---------- acessos ---------- */
+function telaAcessos() {
+  const nome = campo('Nome', { required: true }), usu = campo('Usuário (sem espaço) ou e-mail', { required: true, autocapitalize: 'none', placeholder: 'ex.: joao.silva' }), senha = campo('Senha inicial (mínimo 6)', { type: 'password', minLength: 6, required: true, autocomplete: 'new-password' });
+  const papel = campo('Tipo de acesso', { opcoes: [['tecnico', 'Técnico (celular: saída e contagem)'], ['coord', 'Coordenação (computador: tudo)']], value: 'tecnico' }), eq = campo('Equipe do técnico', { opcoes: opEquipes(false), value: '' });
+  papel.i.addEventListener('change', () => { eq.el.hidden = papel.i.value !== 'tecnico'; });
+  const btn = h('button', { class: 'btn' }, 'Criar acesso'), lista = h('div', {});
+  const mudar = (u, d) => C.F.updateDoc(ref('sf_usuarios', u.id), d).catch(e => aviso('Erro', msgErro(e)));
+  const d = janela('Acessos do StockFlow', 'grande', h('p', { class: 'dica' }, 'Quem já usa o computador no OS Control entra aqui como coordenação, com o mesmo login. Técnicos entram com usuário e senha; no primeiro acesso, trocam a senha.'), h('form', {
+    onsubmit: e => { e.preventDefault(); ocupado(btn, async () => {
+      if (!online()) return;
+      const u = usu.i.value.trim().toLowerCase(), p = papel.i.value;
+      if (!u.includes('@') && !usuarioValido(u)) return aviso('Usuário inválido', 'Use só letras minúsculas, números, ponto, hífen ou sublinhado, sem espaço e sem acento.');
+      if (p === 'tecnico' && !eq.i.value) return aviso('Falta a equipe', 'Escolha a equipe do técnico.');
+      await criarAcesso({ nome: nome.i.value.trim(), email: emailDe(u), usuario: u, papel: p, equipe: p === 'tecnico' ? eq.i.value : '' }, senha.i.value);
+      aviso('Acesso criado', `${nome.i.value.trim()} já pode entrar.\nUsuário: ${u}\nNo primeiro acesso, vai criar uma senha nova.`);
+      for (const x of [nome, usu, senha]) x.i.value = '';
+    }); }
+  }, h('div', { class: 'g' }, nome.el, usu.el, senha.el, papel.el, eq.el), h('div', { class: 'linha' }, btn, h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar'))), h('h2', {}, 'Acessos criados'), lista);
+  const parar = C.F.onSnapshot(col('sf_usuarios'), s => lista.replaceChildren(...ler(s).filter(u => u.papel !== 'robo').sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).map(u => {
+    const se = h('select', { 'aria-label': 'Equipe de ' + u.nome, style: 'width:auto', onchange: e => mudar(u, { equipe: e.target.value }) }, opEquipes(false).map(([v, r]) => h('option', { value: v, selected: v === (u.equipe || '') }, r)));
+    return h('div', { class: 'linha', style: 'border-top:1px solid var(--linha);padding:10px 0' }, h('span', { style: 'flex:1;min-width:220px' }, h('b', {}, u.nome || ''), ` · ${u.usuario || mostraUsuario(u.email)} · ${u.papel === 'coord' ? 'Coordenação' : 'Técnico'}${u.ativo ? '' : ' (bloqueado)'}${u.trocar ? ' · ainda não trocou a senha' : ''}`),
+      u.papel === 'tecnico' && se, h('button', { class: 'btn2', type: 'button', onclick: () => mudar(u, u.papel === 'coord' ? { papel: 'tecnico' } : { papel: 'coord' }) }, u.papel === 'coord' ? 'Mudar para técnico' : 'Mudar para coordenação'),
+      u.id !== EU.id && h('button', { class: 'btn2', type: 'button', onclick: () => mudar(u, { ativo: !u.ativo }) }, u.ativo ? 'Bloquear' : 'Liberar'));
+  })), e => lista.replaceChildren(h('p', { class: 'dica' }, msgErro(e))));
+  d.addEventListener('close', parar);
+}
+
+/* ---------- importação das planilhas antigas ---------- */
+const txt = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+const num = v => { if (typeof v === 'number') return v; const t = txt(v).replace(/\./g, '').replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : 0; };
+const dataXL = v => { if (typeof v === 'number' && v > 20000 && v < 80000) { const x = new Date((Math.floor(v) - 25569) * 864e5); return `${x.getUTCFullYear()}-${C.dois(x.getUTCMonth() + 1)}-${C.dois(x.getUTCDate())}`; } const m = txt(v).match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${C.dois(m[2])}-${C.dois(m[1])}`; return ''; };
+// Descobre a equipe pelo nome do arquivo.
+function equipeDoArquivo(n) {
+  const t = semAcento(n).toUpperCase(), segundo = /2\D{0,3}AT[TD]/.test(t);
+  for (const [k, e] of [['6001', '6001'], ['ARARAQUARA', '6001'], ['6002', '6002'], ['ARACATUBA', '6002'], ['6003', '6003'], ['RIBEIRAO', '6003'], ['6004', '6004'], ['CARLOS', '6004'], ['6005', '6005'], ['MARILIA', '6005'], ['6006', '6006'], ['BAURU', '6006'], ['6008', '6008'], ['PRUDENTE', '6008']])
+    if (t.includes(k)) return e === '6001' || e === '6002' ? `${e}-${segundo ? 2 : 1}` : e;
+  return '';
+}
+// Cada aba é um material: código e descrição no alto, entradas nas colunas A a C, saídas nas colunas D a G.
+function lerArquivo(wb) {
+  const mats = new Map(), avisos = [];
+  const res = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+  const cab = res.findIndex(l => l.some(v => /^C[OÓ]D/i.test(txt(v)))), vcol = cab >= 0 ? res[cab].findIndex(v => /VE[IÍ]CULO/i.test(txt(v))) : -1, vei = new Map();
+  if (vcol >= 0) for (const l of res.slice(cab + 1)) { const c = txt(l[0]).replace(/\.0$/, ''); if (/^\d{3,}$/.test(c)) vei.set(c, num(l[vcol])); }
+  for (const n of wb.SheetNames.slice(1)) {
+    const l = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' });
+    const hi = l.findIndex(x => x.some(v => /^QUANTIDADE/i.test(txt(v)))); if (hi < 0) continue;
+    let cod = '', desc = '', noVeiculo = null;
+    for (const x of l.slice(0, hi)) x.forEach((v, j) => {
+      const t = semAcento(txt(v)).toUpperCase();
+      if (/^CODIGO/.test(t) && !cod) cod = txt(x[j + 1]).replace(/\.0$/, '');
+      if (/^DESCRICAO/.test(t) && !desc) desc = txt(x.slice(j + 1).find(y => txt(y)));
+      if (/MATERIAIS NO VE/.test(t)) noVeiculo = num(x[j + 1]);
+    });
+    if (!/^\d{3,}$/.test(cod)) cod = (n.match(/\d{5,6}/) || [])[0] || '';
+    if (!cod) { avisos.push(`Aba "${n}" sem código, ignorada.`); continue; }
+    const m = mats.get(cod) || { codigo: cod, descricao: '', ent: [], sai: [], veiculo: 0 };
+    m.descricao ||= txt(desc).toUpperCase();
+    for (const x of l.slice(hi + 1)) {
+      const qe = num(x[1]), qs = num(x[3]);
+      if (qe > 0) m.ent.push({ qtd: qe, data: dataXL(x[2]), doc: txt(x[0]), obs: '' });
+      if (qs > 0) m.sai.push({ qtd: qs, data: dataXL(x[4]), ordem: txt(x[5]).replace(/\.0$/, ''), endereco: txt(x[6]) });
+    }
+    m.veiculo += vei.has(cod) ? 0 : (noVeiculo || 0);
+    mats.set(cod, m);
+  }
+  for (const [c, v] of vei) if (mats.has(c)) mats.get(c).veiculo = v;
+  for (const m of mats.values()) { m.entrou = m.ent.reduce((t, x) => t + x.qtd, 0); m.saiu = m.sai.reduce((t, x) => t + x.qtd, 0); m.saldo = m.entrou - m.saiu; m.veiculo = Math.max(0, Math.min(m.veiculo, Math.max(m.saldo, 0))); m.estoque = m.saldo - m.veiculo; if (!m.descricao) m.descricao = 'SEM DESCRIÇÃO'; }
+  return { mats: [...mats.values()], avisos };
+}
+function telaImportar() {
+  const arq = h('input', { type: 'file', multiple: true, accept: '.xlsx,.xls', 'aria-label': 'Planilhas de controle' }), corpo = h('div', {}), btnG = h('button', { class: 'btn', type: 'button', hidden: true }, 'Gravar no sistema');
+  let lidos = [];
+  const ler1 = h('button', { class: 'btn', type: 'button', onclick: () => ocupado(ler1, async () => {
+    if (!arq.files.length) return aviso('Aviso', 'Escolha as planilhas primeiro.');
+    await carregarXLSX(); lidos = [];
+    for (const a of arq.files) {
+      try { const r = lerArquivo(XLSX.read(await a.arrayBuffer(), { type: 'array' })); lidos.push({ nome: a.name, equipe: equipeDoArquivo(a.name), ...r }); }
+      catch (e) { console.error(e); lidos.push({ nome: a.name, erro: 'Não consegui ler esta planilha.' }); }
+    }
+    corpo.replaceChildren(...lidos.map(x => {
+      if (x.erro) return h('p', { class: 'dica', style: 'color:var(--alerta)' }, `${x.nome}: ${x.erro}`);
+      const se = h('select', { 'aria-label': 'Equipe de ' + x.nome, onchange: e => { x.equipe = e.target.value; } }, [['', 'Não importar'], ...EQUIPES.map(e => [e.id, rotEq(e.id)])].map(([v, r]) => h('option', { value: v, selected: v === x.equipe }, r)));
+      const com = x.mats.filter(m => m.saldo !== 0), neg = x.mats.filter(m => m.saldo < 0);
+      return h('div', { class: 'box', style: 'margin-bottom:10px;padding:12px' }, h('b', {}, x.nome), h('div', { class: 'g', style: 'margin:8px 0' }, h('label', {}, 'Vai para a equipe', se),
+        h('p', { class: 'dica', style: 'margin:0;align-self:end' }, `${x.mats.length} materiais · ${com.length} com saldo · ${x.mats.reduce((t, m) => t + m.ent.length, 0)} entradas e ${x.mats.reduce((t, m) => t + m.sai.length, 0)} saídas · no veículo: ${qtd(x.mats.reduce((t, m) => t + m.veiculo, 0))}`)),
+        neg.length ? h('p', { class: 'dica', style: 'color:var(--alerta);margin:0' }, `${neg.length} com saldo negativo na planilha (entram como estão): ${neg.slice(0, 8).map(m => m.codigo).join(', ')}${neg.length > 8 ? '...' : ''}`) : null,
+        x.avisos.length ? h('p', { class: 'dica', style: 'margin:0' }, x.avisos.slice(0, 4).join(' ')) : null);
+    }));
+    btnG.hidden = !lidos.some(x => !x.erro);
+  }) }, 'Ler planilhas');
+  btnG.addEventListener('click', () => ocupado(btnG, async () => {
+    if (!online()) return;
+    const ok = lidos.filter(x => !x.erro && x.equipe), eqs = ok.map(x => x.equipe);
+    if (!ok.length) return aviso('Nada para gravar', 'Escolha a equipe de pelo menos uma planilha.');
+    if (new Set(eqs).size !== eqs.length) return aviso('Equipe repetida', 'Duas planilhas estão indo para a mesma equipe. Escolha "Não importar" em uma delas.');
+    const ja = ok.filter(x => [...saldos.values()].some(s => s.equipe === x.equipe));
+    if (ja.length && !await aviso('Equipe já tem dados', `${ja.map(x => equipe(x.equipe).nome).join(', ')} já ${ja.length === 1 ? 'tem' : 'têm'} materiais no sistema.\n\nImportar de novo apaga os saldos e todos os movimentos dessas equipes e grava os da planilha. Continuar?`, [['Apagar e importar', true], ['Cancelar', false]])) return;
+    let n = 0; const ops = [];
+    for (const x of ja) {
+      for (const s of [...saldos.values()].filter(s => s.equipe === x.equipe)) ops.push(b => b.delete(ref('sf_saldos', s.id)));
+      for (const k of ['equipe', 'equipe_para']) for (const d of (await C.F.getDocs(C.F.query(col('sf_movs'), C.F.where(k, '==', x.equipe)))).docs) ops.push(b => b.delete(d.ref));
+    }
+    const agora = new Date().toISOString();
+    for (const x of ok) {
+      const cc = equipe(x.equipe).cc;
+      for (const m of x.mats) {
+        if (!materiais.has(m.codigo)) { const mat = { codigo: m.codigo, descricao: m.descricao }; ops.push(b => b.set(ref('sf_materiais', m.codigo), mat)); materiais.set(m.codigo, mat); }
+        const base = { equipe: x.equipe, cc, codigo: m.codigo, descricao: m.descricao, local: 'estoque', delta: null, equipe_para: '', local_para: '', obs: '', criado_em: agora, por_uid: EU.id, por_nome: EU.nome, origem: 'IMPORTACAO', desfeito: false };
+        for (const e of m.ent) ops.push(b => b.set(C.F.doc(col('sf_movs')), { ...base, tipo: 'entrada', qtd: e.qtd, doc: e.doc, ordem: '', endereco: '', data: e.data, criado: C.F.serverTimestamp() }));
+        for (const s of m.sai) ops.push(b => b.set(C.F.doc(col('sf_movs')), { ...base, tipo: 'saida', qtd: s.qtd, doc: '', ordem: s.ordem, endereco: s.endereco, data: s.data, criado: C.F.serverTimestamp() }));
+        // O que estava no veículo vira uma transferência do estoque para o veículo, para o extrato fechar com o saldo.
+        if (m.veiculo > 0) ops.push(b => b.set(C.F.doc(col('sf_movs')), { ...base, tipo: 'transf', qtd: m.veiculo, equipe_para: x.equipe, local_para: 'veiculo', doc: '', ordem: '', endereco: '', obs: 'Saldo no veículo na planilha', data: isoLocal(), criado: C.F.serverTimestamp() }));
+        ops.push(b => b.set(ref('sf_saldos', C.idSaldo(x.equipe, m.codigo)), { equipe: x.equipe, cc, codigo: m.codigo, descricao: m.descricao, estoque: m.estoque, veiculo: m.veiculo, minimo: 0, atualizado: agora }));
+        n++;
+      }
+    }
+    for (let i = 0; i < ops.length; i += 450) { const b = C.F.writeBatch(C.db); ops.slice(i, i + 450).forEach(fn => fn(b)); await b.commit(); btnG.textContent = `Gravando... ${Math.min(100, Math.round((i + 450) / ops.length * 100))}%`; }
+    d.close(); aviso('Importação concluída', `${n} materiais gravados em ${ok.length} ${ok.length === 1 ? 'equipe' : 'equipes'}.\n\nAgora defina o mínimo de cada material na coluna "Mínimo".`);
+  }));
+  const d = janela('Importar planilhas de controle', 'xl', h('p', { class: 'dica' }, 'Escolha as planilhas de controle (uma por equipe). O sistema lê cada aba de material, com as entradas e as saídas, e mostra o resumo antes de gravar. Confira a equipe de cada planilha.'),
+    h('div', { style: 'margin-bottom:12px' }, arq), ler1, h('div', { style: 'margin-top:12px;max-height:50vh;overflow:auto' }, corpo), h('div', { class: 'linha', style: 'margin-top:12px' }, btnG, h('button', { class: 'btn2', type: 'button', onclick: () => d.close() }, 'Fechar')));
+}
+
+/* ---------- abertura ---------- */
+comecar({ aoEntrar(eu) {
+  EU = eu;
+  if (eu.papel !== 'coord') { $('#app').replaceChildren(h('div', { class: 'centro' }, marca(), h('b', {}, 'Esta tela é da coordenação.'), h('a', { class: 'btn', href: './', style: 'text-decoration:none' }, 'Abrir a tela do celular'), h('button', { class: 'btn2', type: 'button', onclick: sair }, 'Sair')), rodape()); return; }
+  const fi = (k, r, p = {}) => { const c = campo(r, { ...p, value: f[k], [p.opcoes ? 'onchange' : 'oninput']: e => { f[k] = e.target.value; limite = 400; desenhar(); } }); return c.el; };
+  const bt = (r, fn, cls = 'btn2') => { const b = h('button', { class: cls, type: 'button' }, r); b.addEventListener('click', () => Promise.resolve().then(fn).catch(e => aviso('Não foi possível abrir', msgErro(e)))); return b; };
+  const montarFiltros = () => $('#filtros').replaceChildren(fi('equipe', 'Equipe', { opcoes: opEquipes(true) }), fi('local', 'Local', { opcoes: [['', 'Estoque e veículo'], ['estoque', 'Só com saldo no estoque'], ['veiculo', 'Só com saldo no veículo']] }), fi('busca', 'Material (código ou descrição)', { placeholder: 'Digite para procurar' }),
+    fi('situacao', 'Situação', { opcoes: [['com', 'Com saldo ou abaixo do mínimo'], ['', 'Todos os materiais'], ['min', 'Abaixo do mínimo'], ['zero', 'Sem saldo']] }), h('button', { class: 'btn2', type: 'button', onclick: () => { Object.assign(f, { equipe: '', local: '', busca: '', situacao: 'com' }); montarFiltros(); desenhar(); } }, 'Limpar'),
+    h('button', { class: 'btn2', type: 'button', onclick: () => abrirReposicao([...saldos.values()].filter(s => abaixo(s) && naEquipe(s, f.equipe)), `Reposição · ${rotFiltro(f.equipe)}`) }, 'Lista de reposição'));
+  $('#app').replaceChildren(h('header', {}, marca(), engemont(), bt('ENTRADA', () => lancar('entrada'), 'btn'), bt('SAÍDA', () => lancar('saida'), 'btn'), bt('Transferir', () => lancar('transf')), bt('Contagem', telaContagens), bt('Movimentos', telaMovimentos), bt('Relatórios', telaRelatorios),
+      bt('Avisos', telaAvisos), bt('Acessos', telaAcessos), bt('Importar', telaImportar), h('button', { class: 'btn2', type: 'button', onclick: sair }, 'Sair')),
+    h('div', { id: 'semnet', hidden: navigator.onLine }, 'Sem internet: você pode consultar, mas não gravar.'),
+    h('main', {}, h('div', { class: 'cards', id: 'cards' }), h('section', { class: 'box filtros', id: 'filtros' }), h('div', { class: 'tabela' }, h('table', {}, h('thead', { id: 'cab' }), h('tbody', { id: 'corpo' })), h('div', { id: 'fim' }))), rodape());
+  montarFiltros(); desenhar();
+  const falha = e => aviso('Não foi possível carregar', msgErro(e));
+  const p1 = C.F.onSnapshot(col('sf_saldos'), s => { saldos = new Map(ler(s).map(x => [x.id, x])); carregou = true; desenhar(); }, falha);
+  const p2 = C.F.onSnapshot(col('sf_materiais'), s => { materiais = new Map(ler(s).map(x => [x.codigo || x.id, x])); desenhar(); }, falha);
+  let p3 = () => {}, diaAtual = '';
+  const vigiaHoje = () => { if (diaAtual === isoLocal()) return; diaAtual = isoLocal(); p3(); p3 = C.F.onSnapshot(C.F.query(col('sf_movs'), C.F.where('data', '==', diaAtual)), s => { hoje = ler(s); desenhar(); }, falha); };
+  vigiaHoje(); const t = setInterval(vigiaHoje, 60000);
+  return () => { p1(); p2(); p3(); clearInterval(t); saldos = new Map(); carregou = false; };
+} });
+</script>
+</body></html>
